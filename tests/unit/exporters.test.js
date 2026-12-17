@@ -98,14 +98,15 @@ describe('report exports', () => {
     expect(g.head[0].slice(-2)).toEqual(['Source', 'END']);
     expect(g.head[0][5]).toBe('Role');
     expect(g.body[0][5]).toEqual({ content: 'ACCA-CUM-Supervisor', tone: undefined });
-    expect(g.body[1]).toEqual([{ content: 'Janitor', tone: 'mark' }, { content: 'B (J1)', tone: 'mark' }, { content: 'No', tone: 'bad' }, { content: 'No', tone: 'bad' }]);
+    expect(g.body[1]).toEqual([{ content: 'Janitor', tone: 'mark' }, { content: 'B (J1)', tone: 'mark', photoFirst: true }, { content: 'No', tone: 'bad' }, { content: 'No', tone: 'bad' }]);
   });
 
   it('puts the profile photo under the name, and the Map link, photo, then time in each stage (no coordinates in the PDF)', async () => {
     const at = ['2026-08-08T13:36:48Z', '2026-08-09T06:01:40Z'];
     const g = attendanceGrid({ train: null, journeys: [{ journey_date: '2026-08-08', train: '1 - 2', days: 2, target: 1, present: 1,
-      stages: [{ label: 'Source' }, { label: 'END' }],
-      staff: [{ slot: 'EHK', role: 'EHK', name: 'A', emp_id: 'E1', photo_media_id: 'p1', stages: [true, true], photos: [
+      // Six stages, as on a round trip: narrow columns on A4 portrait.
+      stages: ['Source', 'Enroute', 'Destination', 'Return source', 'Return enroute', 'END'].map((label) => ({ label })),
+      staff: [{ slot: 'EHK', role: 'EHK', name: 'A', emp_id: 'E1', photo_media_id: 'p1', stages: [true, true, false, false, false, false], photos: [
         { media_id: 'm1', latitude: 23.045647, longitude: 72.508027, at: at[0], method: 'face' },
         { media_id: null, latitude: 23.045628, longitude: 72.508041, at: at[1], method: 'fingerprint' }] }] }] }, q);
     const [name, face, finger] = g.body[0].slice(6);
@@ -117,12 +118,17 @@ describe('report exports', () => {
     const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
     const photos = { m1: { data: jpeg, w: 3, h: 4 }, p1: { data: jpeg, w: 3, h: 4 } };
     const pdf = new TextDecoder('latin1').decode(await pdfBytes({ ...g, photos }));
-    expect(pdf).toContain(stamp(at[0]));
+    // The stage columns are too narrow for the whole stamp: date and time on their own lines, not over the next cell.
+    const [day, time] = stamp(at[0]).split(' : ');
+    expect(pdf).toContain(`(${day}) Tj`);
+    expect(pdf).toContain(`(${time}) Tj`);
+    expect(pdf).not.toContain(stamp(at[0]));
+    expect(name).toMatchObject({ photoFirst: true });
     expect(pdf).toContain('Fingerprint');
     expect(pdf).not.toContain('23.045647');
     expect(pdf).not.toContain('72.508041');
     // A photo that could not be loaded leaves its time as the cell's text.
-    expect(new TextDecoder('latin1').decode(await pdfBytes({ ...g, photos: {} }))).toContain(stamp(at[0]));
+    expect(new TextDecoder('latin1').decode(await pdfBytes({ ...g, photos: {} }))).toContain(`(${time}) Tj`);
   });
 
   it('draws a cell spanning rows as joined parts, so a long journey breaks across PDF pages', async () => {

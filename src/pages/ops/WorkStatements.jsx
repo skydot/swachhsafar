@@ -93,8 +93,9 @@ export function ExportButtons({ grid, name, disabled, pdf }) {
 
 const TONE_CLASS = { bad: 'text-red-600 bg-red-50', mark: 'bg-yellow-100' };
 
-// Draws a grid as an HTML table, spans included. A cell with `below` (a geo-tagged photo) shows its Map link, then
-// its `render` (if any) and photo, then `below` under the photo; its `content` is then the Excel's text only.
+// Draws a grid as an HTML table, spans included. A cell with `below` (a geo-tagged photo) shows its `render` (if
+// any) and photo, then `below` under the photo with the Map link beside it; its `content` is then the Excel's text
+// only. A cell with `photoFirst` shows its photo above its text.
 export function GridTable({ grid }) {
   const row = (cells, head) => cells.map((raw, i) => {
     const c = cellOf(raw);
@@ -105,10 +106,20 @@ export function GridTable({ grid }) {
         className={`whitespace-pre-line border border-slate-300 px-2 py-1 align-middle ${head ? 'bg-slate-100 text-center font-semibold' : grid.center ? 'text-center' : ''} ${TONE_CLASS[c.tone] ?? ''}`}>
         {c.below != null ? (
           <div className="text-center">
-            {c.geo && <MapLink {...c.geo} />}
             {c.render}
             {photos}
-            {c.below && <p className="mt-0.5 leading-tight">{c.below}</p>}
+            {(c.below || c.geo) && (
+              <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 leading-tight">
+                {c.below && <span>{c.below}</span>}
+                {c.geo && <MapLink {...c.geo} inline />}
+              </div>
+            )}
+          </div>
+        ) : c.photoFirst ? (
+          <div className="text-center">
+            {photos}
+            <p className="mt-1 leading-tight">{c.render ?? c.content ?? ''}</p>
+            {c.geo && <MapLink {...c.geo} />}
           </div>
         ) : (
           <>
@@ -187,9 +198,9 @@ export function ReportThumb({ id, onOpen, large }) {
   );
 }
 
-function MapLink({ lat, lng }) {
+function MapLink({ lat, lng, inline }) {
   if (lat == null || lng == null) return null;
-  return <a className="btn-link mt-0.5 block text-[10px]" target="_blank" rel="noreferrer" href={mapUrl(lat, lng)}>Map</a>;
+  return <a className={`btn-link text-[10px] ${inline ? 'inline' : 'mt-0.5 block'}`} target="_blank" rel="noreferrer" href={mapUrl(lat, lng)}>Map</a>;
 }
 
 // Narrows the reports to one journey (of the chosen train, when one is chosen) in the period.
@@ -275,8 +286,8 @@ export function psiGrid(data, q) {
     sheet: 'PSI', head, body };
 }
 
-// A marked stage: the Map link, then the photo (face attendance) or a fingerprint mark (fingerprint attendance,
-// which has no photo), then the date and time under it. No "Yes", no address and no coordinates on screen or in
+// A marked stage: the photo (face attendance) or a fingerprint mark (fingerprint attendance, which has no
+// photo), then the date and time under it with the Map link beside them. No "Yes", no address and no coordinates on screen or in
 // the PDF: the photo is geo-tagged with them already and the Map link opens the spot. The Excel, which has neither
 // photos nor links, keeps the coordinates and time as text (`content`).
 const stageCell = (p) => {
@@ -321,7 +332,7 @@ export function attendanceGrid(data, q) {
       const tone = s.slot === 'EHK' ? undefined : 'mark';
       // The employee's profile photo under their name (screen and PDF), when one has been added.
       body.push([...(i ? [] : lead), { content: s.role ?? s.slot, tone },
-        { content: `${s.name} (${s.emp_id})`, tone, photo: s.photo_media_id ?? undefined }, ...marks]);
+        { content: `${s.name} (${s.emp_id})`, tone, photo: s.photo_media_id ?? undefined, photoFirst: true }, ...marks]);
     });
   }
   return { title: `ATTENDANCE SUMMARY FOR THE PERIOD ${dMonY(q.date_from)} to ${dMonY(q.date_to)} FOR TRAIN NO- ${trainTitle(data)}`,

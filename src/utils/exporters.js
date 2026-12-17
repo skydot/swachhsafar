@@ -210,7 +210,7 @@ const pdfCell = (raw) => {
   const content = below != null ? '' : pdfText ?? c.content;
   const styles = c.tone || c.pdf ? { ...(c.tone ? TONE_PDF[c.tone] : {}), ...pdfStyles } : undefined;
   return { content: content == null ? '' : String(content), rowSpan: c.rowSpan, colSpan: c.colSpan,
-    styles, photos, captions: c.captions, below };
+    styles, photos, captions: c.captions, below, photoFirst: c.photoFirst && photos.length ? true : undefined };
 };
 const PHOTO_PT = 36; // size of the box an embedded photo is fitted into (grid.photos, see utils/reportPhotos.js)
 // A grid may ask for its own PDF layout with `pdf`: { orientation: 'portrait' | 'landscape', fontSize,
@@ -353,8 +353,18 @@ function drawGrid(doc, autoTable, grid, at = null) {
   const fixed = widths.reduce((n, w) => n + (typeof w === 'number' ? w : 0), 0);
   const fillWidth = fills ? (width - 40 - fixed) / fills : 0;
   const photoPt = Math.min(grid.pdf?.photoPt ?? PHOTO_PT, fills ? fillWidth - 8 : Infinity);
-  // Height of a cell's `below` text (pdfCell) under its photos.
-  const belowHeight = (cell) => cell.raw.below.split('\n').length * cell.styles.fontSize * doc.getLineHeightFactor() + 2;
+  // A cell's `below` text (pdfCell) as the lines that fit its column: a time stamp too wide for it
+  // ("17-12-2026 : 06:12:17") goes on two lines, date then time, and anything still too wide wraps.
+  const colWidth = (i) => (widths[i] === 'fill' ? fillWidth : widths[i]);
+  const belowLines = (cell, room) => cell.raw.below.split('\n').flatMap((line) => {
+    if (!room) return [line];
+    const { fontSize } = cell.styles;
+    const fits = (s) => doc.getStringUnitWidth(s) * fontSize <= room;
+    if (fits(line)) return [line];
+    return line.split(' : ').flatMap((part) => (fits(part) ? [part] : doc.splitTextToSize(part, room, { fontSize })));
+  });
+  // Height of a cell's `below` lines under its photos.
+  const belowHeight = (cell) => cell.raw.belowLines.length * cell.styles.fontSize * doc.getLineHeightFactor() + 2;
   const columnStyles = Object.fromEntries(widths.map((w, i) => [i, { cellWidth: w === 'fill' ? fillWidth : w }]));
   // Where a cell's photos go when the grid has a photoRatio: the slots, and their rows and height together.
   const ratio = grid.pdf?.photoRatio;
@@ -418,16 +428,20 @@ function drawGrid(doc, autoTable, grid, at = null) {
       }
       const n = (cell.raw?.photos ?? []).filter((id) => grid.photos?.[id]).length;
       const below = cell.raw?.below;
+      if (below) cell.raw.belowLines = belowLines(cell, room ?? (colWidth(column.index) ? colWidth(column.index) - 4 : null));
       if (!n) {
-        if (below) cell.text = below.split('\n'); // its photo could not be loaded: the text stands in for it
+        if (below) cell.text = cell.raw.belowLines; // its photo could not be loaded: the text stands in for it
         return;
       }
       const perRow = Math.min(n, PHOTOS_PER_ROW);
       const rows = Math.ceil(n / PHOTOS_PER_ROW);
       // Room under the photos for `below`, less the empty line autotable keeps for the cell's empty text.
       const extra = below ? belowHeight(cell) - cell.styles.fontSize * doc.getLineHeightFactor() : 0;
+      const photoRoom = rows * (photoPt + 2) + 2;
+      // `photoFirst` (a name under the employee's photo): the photos at the top, the text under them.
+      const padding = cell.raw.photoFirst ? { top: photoRoom + 2, bottom: 2 } : { top: 2, bottom: photoRoom + extra };
       Object.assign(cell.styles, {
-        cellPadding: { top: 2, left: 2, right: 2, bottom: rows * (photoPt + 2) + 2 + extra }, valign: 'top', ...(widths.length ? {} : { minCellWidth: perRow * (photoPt + 2) + 4 }),
+        cellPadding: { left: 2, right: 2, ...padding }, valign: 'top', ...(widths.length ? {} : { minCellWidth: perRow * (photoPt + 2) + 4 }),
       });
     },
     didDrawCell: ({ cell, section }) => {
@@ -444,7 +458,7 @@ function drawGrid(doc, autoTable, grid, at = null) {
       const under = below ? belowHeight(cell) : 0;
       // A narrower column than asked for (a very wide sheet) shrinks the photos rather than overlapping them.
       const box = Math.min(photoPt, (cell.width - 4) / perRow - 2);
-      const top = cell.y + cell.height - rows * (box + 2) - 2 - under;
+      const top = cell.raw.photoFirst ? cell.y + 2 : cell.y + cell.height - rows * (box + 2) - 2 - under;
       const left = cell.x + (cell.width - perRow * (box + 2)) / 2;
       imgs.forEach((img, i) => {
         const ratio = img.w / img.h;
@@ -459,7 +473,7 @@ function drawGrid(doc, autoTable, grid, at = null) {
         doc.setFontSize(cell.styles.fontSize);
         doc.setTextColor(15, 23, 42);
         const lineH = cell.styles.fontSize * doc.getLineHeightFactor();
-        below.split('\n').forEach((line, i) => {
+        cell.raw.belowLines.forEach((line, i) => {
           doc.text(line, cell.x + cell.width / 2, top + rows * (box + 2) + 1 + lineH * (i + 1) - 1, { align: 'center' });
         });
       }
